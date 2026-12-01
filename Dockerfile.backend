@@ -1,0 +1,18 @@
+FROM node:24-bookworm-slim AS deps
+WORKDIR /app
+COPY package*.json ./
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
+    && npm ci --omit=dev --no-audit --no-fund \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM node:24-bookworm-slim AS backend
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json ./
+COPY backend ./backend
+COPY server.js db.js ./
+RUN mkdir -p /data && chown node:node /data && chmod 700 /data
+USER node
+EXPOSE 3001 3002
+

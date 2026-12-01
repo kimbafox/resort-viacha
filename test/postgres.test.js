@@ -10,6 +10,7 @@ import { startFrontend } from '../frontend/server.js';
 import { postgresTokenSecret } from '../backend/shared/postgres-secret.js';
 import { today, dateText } from '../backend/reservations/domain/rooms.js';
 import { seedDemoUsers } from '../scripts/seed-demo-users.js';
+import { seedDemoData } from '../scripts/seed-demo-data.js';
 
 const serverUrl = process.env.PG_TEST_DATABASE_URL;
 
@@ -176,6 +177,37 @@ test('sincroniza PostgreSQL sin perder datos y rechaza incompatibilidades', { sk
     });
     assert.equal(updated.status, 200);
     assert.equal((await call(second, '/api/auth/login', post({ email: 'staff@ejemplo.com', password: 'testing123' }))).status, 403);
+    const seedPool = new pg.Pool({ connectionString: url.toString() });
+    try {
+      const tables = ['public.catalog', 'public.reservations', 'public.payments', 'public.operations', 'public.staff_audit',
+        'resort_booking.reservations', 'resort_booking.experience_bookings', 'resort_booking.payments', 'resort_booking.payment_events',
+        'resort_booking.pms_rooms', 'resort_booking.pms_stays', 'resort_booking.pms_catalog', 'resort_booking.pms_charges',
+        'resort_booking.pms_settlements', 'resort_booking.pms_proofs', 'resort_booking.pms_tasks', 'resort_booking.pms_audit',
+        'resort_booking.pms_stay_proofs', 'resort_booking.resort_catalog'];
+      const counts = async () => Object.fromEntries(await Promise.all(tables.map(async table =>
+        [table, (await seedPool.query(`SELECT count(*)::int AS count FROM ${table}`)).rows[0].count])));
+      const before = await counts();
+      const settings = (await seedPool.query('SELECT * FROM resort_booking.pms_payment_settings')).rows;
+      const secrets = (await seedPool.query('SELECT name,md5(value) AS fingerprint FROM resort_private.app_secrets')).rows;
+      await seedPool.query("INSERT INTO public.catalog(kind,code,name) VALUES('demo','demo-publico-03','existente')");
+      await assert.rejects(seedDemoData(seedPool), error => error.code === '23505');
+      assert.equal((await seedPool.query("SELECT count(*)::int AS count FROM public.operations WHERE details->>'seed'='resort-demo-data-v1'")).rows[0].count, 0);
+      assert.equal((await seedPool.query("SELECT count(*)::int AS count FROM public.users WHERE email LIKE 'demo-personal-%@example.invalid'")).rows[0].count, 0);
+      await seedPool.query("DELETE FROM public.catalog WHERE kind='demo' AND code='demo-publico-03'");
+      assert.deepEqual(await seedDemoData(seedPool), { created: 5, existing: 0 });
+      const after = await counts();
+      for (const table of tables) assert.ok(after[table] - before[table] >= 5, `${table} debe tener al menos cinco registros nuevos`);
+      assert.deepEqual((await seedPool.query('SELECT * FROM resort_booking.pms_payment_settings')).rows, settings);
+      assert.deepEqual((await seedPool.query('SELECT name,md5(value) AS fingerprint FROM resort_private.app_secrets')).rows, secrets);
+      const users = await seedPool.query("SELECT active FROM public.users WHERE email LIKE 'demo-%@example.invalid'");
+      assert.equal(users.rowCount, 10);
+      assert.ok(users.rows.every(user => user.active === false));
+      assert.equal((await seedPool.query("SELECT count(*)::int AS count FROM resort_booking.reservations WHERE request_key LIKE 'demo-reserva-%' AND check_out >= $1", [today()])).rows[0].count, 0);
+      assert.deepEqual(await seedDemoData(seedPool), { created: 0, existing: 5 });
+      assert.deepEqual(await counts(), after);
+    } finally {
+      await seedPool.end();
+    }
   });
 
   client = await connectDatabase(url.toString());

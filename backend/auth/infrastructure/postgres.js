@@ -1,8 +1,7 @@
 import pg from 'pg';
 import { syncSchema } from '../../../db.js';
 import { ApplicationError } from '../../shared/application-error.js';
-import { credentials } from '../domain/validation.js';
-import { staffRoles } from '../application/staff.js';
+import { credentials, staffRoles } from '../domain/validation.js';
 
 const userColumns = 'id, email, name, description, profile_image AS "profileImage", created_at AS "createdAt"';
 const employeeColumns = 'id, email, name, role, active, department';
@@ -34,6 +33,7 @@ async function transaction(pool, operation) {
 export async function postgresAuth(connectionString, passwords, { adminIds, staffIds, bootstrapEmail, bootstrapPassword } = {}) {
   if (!connectionString) throw new Error('Configura DATABASE_URL para conectar con PostgreSQL.');
   const pool = new pg.Pool({ connectionString });
+  pool.on('error', error => console.error('Error de conexión PostgreSQL de autenticación:', error));
   try {
     const client = await pool.connect();
     try { await syncSchema(client); } finally { client.release(); }

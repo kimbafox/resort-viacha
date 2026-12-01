@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
 import { connectDatabase, syncSchema } from '../db.js';
 import { startFrontend } from '../frontend/server.js';
+import { postgresTokenSecret } from '../backend/shared/postgres-secret.js';
+import { today, dateText } from '../backend/reservations/domain/rooms.js';
+import { seedDemoUsers } from '../scripts/seed-demo-users.js';
 
 const serverUrl = process.env.PG_TEST_DATABASE_URL;
 
@@ -36,8 +39,8 @@ test('sincroniza PostgreSQL sin perder datos y rechaza incompatibilidades', { sk
     const keys = ['DATABASE_URL', 'JWT_SECRET', 'AUTH_URL', 'RESERVATIONS_URL', 'RESERVATIONS_DB', 'ADMIN_BOOTSTRAP_EMAIL', 'ADMIN_BOOTSTRAP_PASSWORD', 'ADMIN_USER_IDS', 'STAFF_USER_IDS'];
     const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
     for (const key of keys) delete process.env[key];
+    await assert.rejects(startFrontend({ staticDir: directory }), /DATABASE_URL/);
     process.env.DATABASE_URL = url.toString();
-    process.env.RESERVATIONS_DB = join(directory, 'reservas.sqlite');
     const running = new Set();
     const stop = async instance => {
       running.delete(instance);
@@ -65,6 +68,9 @@ test('sincroniza PostgreSQL sin perder datos y rechaza incompatibilidades', { sk
     };
     const credentials = { email: 'Ana@ejemplo.com', password: 'testing123' };
     const post = data => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+    const secrets = await Promise.all(Array.from({ length: 3 }, () => postgresTokenSecret(url.toString())));
+    assert.ok(secrets[0].length >= 32);
+    assert.ok(secrets.every(secret => secret === secrets[0]));
     const first = await start();
     const registrations = await Promise.all(Array.from({ length: 3 }, () => call(first, '/api/auth/register', post(credentials))));
     assert.deepEqual(registrations.map(result => result.status).sort(), [201, 409, 409]);
@@ -76,6 +82,26 @@ test('sincroniza PostgreSQL sin perder datos y rechaza incompatibilidades', { sk
       body: JSON.stringify({ name: 'Ana' }),
     });
     assert.equal(profile.body.user.name, 'Ana');
+    const bearer = token => ({ authorization: `Bearer ${token}` });
+    const bookingInput = { room: 'estandar', checkIn: today(), checkOut: dateText(Date.parse(today() + 'T00:00:00Z') + 86400000), guests: 2, paymentMethod: 'qr' };
+    const peer = await start();
+    const book = (key, server = first) => call(server, '/api/booking/reservations', {
+      ...post(bookingInput), headers: { ...post(bookingInput).headers, ...bearer(registered.token), 'idempotency-key': key },
+    });
+    const bookings = await Promise.all(Array.from({ length: 4 }, (_, index) => book('booking-000' + index, index % 2 ? peer : first)));
+    assert.deepEqual(bookings.map(result => result.status).sort(), [201, 201, 201, 409]);
+    const firstBookingIndex = bookings.findIndex(result => result.status === 201);
+    const booked = bookings[firstBookingIndex].body.reservation;
+    assert.equal(booked.bookingState, 'pendiente_pago');
+    assert.equal((await book('booking-000' + firstBookingIndex)).status, 200);
+    const experienceInput = { service: 'piscina', day: bookingInput.checkOut, slot: '10:00', guests: 6, method: 'qr' };
+    const experience = (key, server) => call(server, '/api/booking/experience-bookings', {
+      ...post(experienceInput), headers: { ...post(experienceInput).headers, ...bearer(registered.token), 'idempotency-key': key },
+    });
+    const experiences = await Promise.all(Array.from({ length: 3 }, (_, index) => experience('experience-000' + index, index % 2 ? peer : first)));
+    assert.deepEqual(experiences.map(result => result.status).sort(), [201, 201, 409]);
+    const experienceId = experiences.find(result => result.status === 201).body.reservation.id;
+    assert.equal((await call(first, `/api/booking/experience-bookings/${experienceId}`, { method: 'DELETE', headers: bearer(registered.token) })).status, 200);
     const database = new pg.Client({ connectionString: url.toString() });
     await database.connect();
     const stored = await database.query('SELECT email,name,password_hash FROM users');
@@ -83,17 +109,62 @@ test('sincroniza PostgreSQL sin perder datos y rechaza incompatibilidades', { sk
     assert.equal(stored.rows[0].email, 'ana@ejemplo.com');
     assert.equal(stored.rows[0].name, 'Ana');
     assert.notEqual(stored.rows[0].password_hash, credentials.password);
+    assert.equal((await database.query('SELECT count(*)::int AS count FROM resort_booking.reservations')).rows[0].count, 3);
+    assert.equal((await database.query('SELECT count(*)::int AS count FROM resort_booking.payments')).rows[0].count, 5);
+    assert.equal((await database.query("SELECT status FROM resort_booking.payments WHERE kind='experiencia' AND booking_id=$1", [experienceId])).rows[0].status, 'anulada');
     await database.end();
+    await stop(peer);
     await stop(first);
     process.env.ADMIN_USER_IDS = String(registered.user.id);
     const second = await start();
     const oldSession = await call(second, '/api/booking/reservations', { headers: { authorization: `Bearer ${registered.token}` } });
     assert.equal(oldSession.status, 200);
+    assert.equal(oldSession.body.reservations.length, 3);
+    const savedExperiences = await call(second, '/api/booking/experience-bookings', { headers: bearer(registered.token) });
+    assert.equal(savedExperiences.body.reservations.length, 2);
+    assert.equal(existsSync(join(directory, 'reservas.sqlite')), false);
     assert.equal((await call(second, '/api/auth/login', post({ ...credentials, password: 'incorrecta' }))).status, 401);
     const login = await call(second, '/api/auth/login', post(credentials));
     assert.equal(login.status, 200);
     assert.equal(login.body.user.name, 'Ana');
     assert.equal(login.body.user.role, 'admin');
+    const send = (path, data, token = login.body.token, method = 'POST') => call(second, '/api/booking' + path, {
+      method, headers: { 'content-type': 'application/json', ...bearer(token) }, ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+    });
+    const payments = await call(second, '/api/booking/payments', { headers: bearer(registered.token) });
+    const payment = payments.body.payments.find(p => p.booking_id === booked.id && p.kind === 'habitacion');
+    const activeExperience = savedExperiences.body.reservations.find(item => item.status === 'confirmada');
+    const experiencePayment = payments.body.payments.find(p => p.booking_id === activeExperience.id && p.kind === 'experiencia');
+    assert.equal((await send(`/operations/payments/${experiencePayment.id}`, { action: 'cobrar', reference: 'TEST-EXPERIENCE' })).status, 200);
+    assert.equal((await call(second, `/api/booking/experience-bookings/${activeExperience.id}`, { method: 'DELETE', headers: bearer(registered.token) })).status, 200);
+    assert.equal((await send(`/operations/payments/${experiencePayment.id}`, { action: 'reembolsar', reference: 'TEST-REFUND' })).status, 200);
+    const events = await call(second, `/api/booking/operations/payments/${experiencePayment.id}`, { headers: bearer(login.body.token) });
+    assert.deepEqual(events.body.events.map(event => event.status), ['pendiente', 'cobrada', 'reembolso_pendiente', 'reembolsada']);
+    const history = await call(second, `/api/booking/operations/history?from=${bookingInput.checkIn}&to=${bookingInput.checkOut}`, { headers: bearer(login.body.token) });
+    assert.equal(history.status, 200);
+    assert.equal(history.body.summary.refunded, activeExperience.total);
+    const proof = await send('/pms/proofs', { paymentId: payment.id, reference: 'TEST-POSTGRES-QR' }, registered.token);
+    assert.equal(proof.status, 201);
+    assert.equal((await send(`/pms/proofs/${proof.body.data.id}/review`, { approve: true })).status, 200);
+    const dashboard = await call(second, '/api/booking/pms/dashboard', { headers: bearer(login.body.token) });
+    assert.equal(dashboard.status, 200);
+    assert.equal((await call(second, '/api/booking/pms/stays/2147483648', { headers: bearer(login.body.token) })).status, 404);
+    assert.equal((await send('/pms/proofs', { paymentId: 2147483648, reference: 'TOO-LARGE' }, registered.token)).status, 400);
+    const room = dashboard.body.data.rooms.find(item => item.category === 'estandar');
+    const arrival = await send('/pms/check-in', { reservationId: booked.id, roomId: room.id });
+    assert.equal(arrival.status, 201);
+    const stay = arrival.body.data.stay.id;
+    const product = dashboard.body.data.catalog.find(item => item.name === 'Desayuno');
+    assert.equal((await send(`/pms/stays/${stay}/charges`, { productId: product.id, quantity: 2 })).status, 200);
+    const folio = await call(second, `/api/booking/pms/stays/${stay}`, { headers: bearer(registered.token) });
+    assert.equal(folio.body.data.balance, product.price_cents * 2);
+    assert.equal((await send(`/pms/stays/${stay}/payments`, { amountCents: folio.body.data.balance, method: 'efectivo', reference: 'TEST-POSTGRES-CASH' })).status, 200);
+    const checkout = await send(`/pms/stays/${stay}/check-out`);
+    assert.equal(checkout.body.data.stay.status, 'finalizado');
+    const after = await call(second, '/api/booking/pms/dashboard', { headers: bearer(login.body.token) });
+    const task = after.body.data.tasks[0];
+    assert.equal((await send(`/pms/tasks/${task.id}`, { status: 'en_proceso' }, login.body.token, 'PUT')).status, 200);
+    assert.equal((await send(`/pms/tasks/${task.id}`, { status: 'finalizada' }, login.body.token, 'PUT')).status, 200);
     const employee = await call(second, '/api/auth/staff', {
       ...post({ email: 'staff@ejemplo.com', password: 'testing123', name: 'Empleado', department: 'Recepción', role: 'staff' }),
       headers: { 'content-type': 'application/json', authorization: `Bearer ${login.body.token}` },
@@ -150,4 +221,25 @@ test('sincroniza PostgreSQL sin perder datos y rechaza incompatibilidades', { sk
   const rolledBack = await client.query("SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'department'");
   assert.equal(rolledBack.rowCount, 0);
   assert.equal((await client.query('SELECT email FROM users')).rows[0].email, 'Ana@ejemplo.com');
+  await t.test('crea cinco usuarios ficticios inactivos sin modificar cuentas existentes', async () => {
+    const pool = new pg.Pool({ connectionString: url.toString() });
+    try {
+      const first = await seedDemoUsers(pool);
+      assert.equal(first.created.length, 5);
+      assert.equal(first.existing, 0);
+      const saved = await client.query("SELECT email,active,role,password_hash FROM users WHERE email LIKE 'demo-huesped-%@example.invalid' ORDER BY email");
+      assert.equal(saved.rowCount, 5);
+      for (const row of saved.rows) {
+        assert.equal(row.active, false);
+        assert.equal(row.role, 'guest');
+        assert.match(row.password_hash, /^scrypt-v1:/);
+      }
+      const second = await seedDemoUsers(pool);
+      assert.equal(second.created.length, 0);
+      assert.equal(second.existing, 5);
+      assert.deepEqual((await client.query("SELECT email,active,role,password_hash FROM users WHERE email LIKE 'demo-huesped-%@example.invalid' ORDER BY email")).rows, saved.rows);
+    } finally {
+      await pool.end();
+    }
+  });
 });

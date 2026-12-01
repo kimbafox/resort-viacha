@@ -3,9 +3,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
 import { access } from 'node:fs/promises';
 import { serveStatic } from '../backend/shared/static.js';
-import { authService, postgresAuthService } from '../backend/auth/app.js';
-import { bootstrapAdmin } from '../backend/auth/application/bootstrap.js';
-import { reservationsService } from '../backend/reservations/app.js';
+import { postgresAuthService } from '../backend/auth/postgres-app.js';
+import { postgresReservationsService } from '../backend/reservations/postgres-app.js';
 import { postgresTokenSecret } from '../backend/shared/postgres-secret.js';
 
 const directory = fileURLToPath(new URL('./dist/', import.meta.url));
@@ -94,18 +93,12 @@ export async function startFrontend({ staticDir = directory } = {}) {
       ? await postgresTokenSecret(process.env.DATABASE_URL)
       : undefined);
     if (!auth) {
-      if (process.env.DATABASE_URL) {
-        auth = await startLocal(await postgresAuthService({ connectionString: process.env.DATABASE_URL, secret }));
-      } else {
-        if (process.env.NODE_ENV === 'production') throw new Error('Configura DATABASE_URL para conectar con PostgreSQL.');
-        const path = process.env.AUTH_DB || 'data/auth.sqlite';
-        await bootstrapAdmin({ path, email: process.env.ADMIN_BOOTSTRAP_EMAIL, password: process.env.ADMIN_BOOTSTRAP_PASSWORD });
-        auth = await startLocal(authService({ path, secret }));
-      }
+      if (!process.env.DATABASE_URL) throw new Error('Configura DATABASE_URL para conectar con PostgreSQL.');
+      auth = await startLocal(await postgresAuthService({ connectionString: process.env.DATABASE_URL, secret }));
     }
     if (!reservations) {
-      console.warn('Las reservas y operaciones locales usan SQLite; no se guardan en PostgreSQL.');
-      reservations = await startLocal(reservationsService({ path: process.env.RESERVATIONS_DB || 'data/reservas.sqlite', secret }));
+      if (!process.env.DATABASE_URL) throw new Error('Configura DATABASE_URL para conectar con PostgreSQL.');
+      reservations = await startLocal(await postgresReservationsService({ connectionString: process.env.DATABASE_URL, secret }));
     }
     const server = frontendServer({ auth, reservations, staticDir });
     services.push(server);
@@ -120,7 +113,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   process.umask(0o077);
   const { server, services } = await startFrontend();
   const port = Number(process.env.PORT || 3000);
-  server.listen(port, '0.0.0.0', () => console.log(`Resort Viacha en http://localhost:${port}`));
+  server.listen(port, process.env.HOST || '0.0.0.0', () => console.log(`Resort Viacha en http://localhost:${port}`));
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.once(signal, () => {
       for (const service of services) service.close();

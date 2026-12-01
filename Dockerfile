@@ -17,8 +17,8 @@ COPY db.js ./
 COPY --from=deps /app/node_modules ./node_modules
 COPY frontend/server.js ./frontend/
 COPY backend ./backend
+COPY scripts/seed-demo-users.js ./scripts/
 COPY --from=build /app/frontend/dist ./frontend/dist
-RUN mkdir -p /app/data && chown node:node /app/data && chmod 700 /app/data
 USER node
 EXPOSE 3000
 CMD ["node", "frontend/server.js"]

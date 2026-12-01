@@ -12,25 +12,25 @@ export function operationsRoutes(service, jwt, renderReport, renderExcel) {
     const query = new URL(req.url, 'http://localhost').searchParams;
     const { method } = req;
     if (method === 'GET' && path === '/experiences') {
-      json(res, 200, { success: true, experiences: service.catalog() });
+      json(res, 200, { success: true, experiences: await service.catalog() });
     } else if (method === 'GET' && /^\/experiences\/[\w-]+\/slots$/.test(path)) {
-      json(res, 200, { success: true, slots: service.slots(path.split('/')[2], query.get('day')) });
+      json(res, 200, { success: true, slots: await service.slots(path.split('/')[2], query.get('day')) });
     } else if (path === '/experience-bookings' && ['GET', 'POST'].includes(method)) {
       const owner = jwt.owner(req);
       if (method === 'GET') {
-        json(res, 200, { success: true, reservations: service.bookings(owner) });
+        json(res, 200, { success: true, reservations: await service.bookings(owner) });
       } else {
-        const result = service.create(owner, ExperienceBookingDto.parse(await body(req)), req.headers['idempotency-key']);
+        const result = await service.create(owner, ExperienceBookingDto.parse(await body(req)), req.headers['idempotency-key']);
         json(res, result.replay ? 200 : 201, { success: true, reservation: result.reservation });
       }
     } else if (method === 'DELETE' && /^\/experience-bookings\/\d+$/.test(path)) {
-      service.cancel(jwt.owner(req), Number(path.split('/').pop()));
+      await service.cancel(jwt.owner(req), Number(path.split('/').pop()));
       json(res, 200, { success: true });
     } else if (method === 'GET' && path === '/payments') {
-      json(res, 200, { success: true, payments: service.payments(jwt.owner(req)) });
+      json(res, 200, { success: true, payments: await service.payments(jwt.owner(req)) });
     } else if (method === 'GET' && ['/operations/history','/operations/history.pdf','/operations/history.xlsx'].includes(path)) {
       requireRole(jwt, req, path !== '/operations/history' ? ['admin','manager','finance'] : ['admin', 'staff','manager','finance']);
-      const result = service.history(query.get('from'), query.get('to'));
+      const result = await service.history(query.get('from'), query.get('to'));
       if (path.endsWith('.xlsx')) {
         const workbook = await renderExcel(result);
         res.writeHead(200, {
@@ -52,11 +52,11 @@ export function operationsRoutes(service, jwt, renderReport, renderExcel) {
       const id = Number(path.split('/').pop());
       if (!Number.isSafeInteger(id) || id <= 0) throw new HttpError(404, 'Transacción no encontrada.');
       if (method === 'GET') {
-        json(res, 200, { success: true, events: service.events(id) });
+        json(res, 200, { success: true, events: await service.events(id) });
       } else {
         const input = PaymentDto.parse(await body(req));
         if(input.action==='reembolsar') requireRole(jwt, req, ['admin','manager','finance']);
-        json(res, 200, { success: true, payment: service.settle(id, actor, input) });
+        json(res, 200, { success: true, payment: await service.settle(id, actor, input) });
       }
     } else {
       return false;

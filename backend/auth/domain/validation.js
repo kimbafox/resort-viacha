@@ -1,5 +1,6 @@
 import { ApplicationError } from '../../shared/application-error.js';
 
+export const staffRoles = ['admin', 'staff', 'manager', 'housekeeping', 'maintenance', 'services', 'finance'];
 const avatars = new Set(['logo.png', 'piscina.jpg', 'bar.jpg', 'viaje1.jpg', 'viaje2.jpg', 'demo1.jpg'].map(name => '/assets/' + name));
 
 export function credentials(data, register = false) {

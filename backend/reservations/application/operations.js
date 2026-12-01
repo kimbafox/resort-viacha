@@ -4,7 +4,7 @@ import { ApplicationError } from '../../shared/application-error.js';
 
 const fail = (status, message) => { throw new ApplicationError(status, message); };
 
-function date(value) {
+export function date(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(400, 'Indica una fecha válida.');
   const parsed = new Date(value + 'T00:00:00Z');
   if (Number.isNaN(+parsed) || parsed.toISOString().slice(0, 10) !== value) fail(400, 'Indica una fecha válida.');
@@ -13,7 +13,7 @@ function date(value) {
 
 export const bookingCode = (kind, id) => (kind === 'habitacion' ? 'PR-' : 'EX-') + String(id).padStart(5, '0');
 
-function forDate(day) {
+export function forDate(day) {
   const [d, t] = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'America/La_Paz', dateStyle: 'short', timeStyle: 'short',
   }).format(new Date()).split(' ');

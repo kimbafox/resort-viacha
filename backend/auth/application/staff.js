@@ -1,8 +1,8 @@
 import { ApplicationError } from '../../shared/application-error.js';
-import { credentials } from '../domain/validation.js';
+import { credentials, staffRoles } from '../domain/validation.js';
 import { transaction } from '../../shared/database.js';
 
-export const staffRoles = ['admin', 'staff', 'manager', 'housekeeping', 'maintenance', 'services', 'finance'];
+export { staffRoles };
 const reject = (status, message) => { throw new ApplicationError(status, message); };
 
 // Additive migration: no user IDs, credentials or profiles are replaced.

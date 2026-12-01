@@ -182,7 +182,7 @@ export async function syncDatabaseOnStartup() {
   }
   const client = await connectDatabase();
   await client.end();
-  console.log('Esquema PostgreSQL sincronizado; la aplicación continúa utilizando SQLite.');
+  console.log('Esquema PostgreSQL sincronizado.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

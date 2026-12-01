@@ -28,6 +28,6 @@ export function pmsRoutes(service,jwt) {
       else if(entity==='tasks'&&method==='PUT'&&!action) data=service.task(actor,id,TaskDto.parse(await body(req)));
       else return false;
     }
-    json(res,status,{success:true,data});return true;
+    json(res,status,{success:true,data:await data});return true;
   };
 }

@@ -19,7 +19,8 @@
     "test:integration": "node --test test/api.test.js test/pms.test.js",
     "test:coverage": "node --experimental-test-coverage --test-coverage-include=\"backend/**/*.js\" --test-coverage-lines=71 --test-coverage-branches=71 --test-coverage-functions=71 --test test/*.test.js",
     "benchmark": "node scripts/benchmark.js",
-    "db:demo": "node scripts/db-demo.js"
+    "db:demo": "node scripts/db-demo.js",
+    "db:demo-users": "node scripts/seed-demo-users.js"
   },
   "dependencies": {
     "bcryptjs": "3.0.3",

@@ -20,7 +20,7 @@ const siteName = 'Paradise Resort · Viacha';
 
 function Brand() {
   return <a className="brand" href="#/" aria-label="Paradise Resort, inicio">
-    <img src="/assets/logo.png" alt="" width="44" height="44" />
+    <img src="/assets/logo.png" alt="" width="112" height="54" />
     <span>PARADISE<small>RESORT · VIACHA</small></span>
   </a>;
 }
@@ -117,7 +117,7 @@ function App() {
   }, [token]);
 
   useEffect(() => {
-    const label = navigation.find(([id]) => page === id)?.[1] || ({ cuenta: 'Mi cuenta', operaciones: 'Operaciones' }[page] || '');
+    const label = navigation.find(([id]) => page === id)?.[1] || ({ cuenta: 'Mi cuenta', operaciones: 'Operaciones', gestion: 'Gestión' }[page] || '');
     document.title = label && page ? label + ' | ' + siteName : siteName;
   }, [page]);
 

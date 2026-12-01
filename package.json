@@ -21,7 +21,8 @@
     "benchmark": "node scripts/benchmark.js",
     "db:demo": "node scripts/db-demo.js",
     "db:demo-users": "node scripts/seed-demo-users.js",
-    "db:demo-data": "node scripts/seed-demo-data.js"
+    "db:demo-data": "node scripts/seed-demo-data.js",
+    "db:demo-panel": "node scripts/seed-demo-panel.js"
   },
   "dependencies": {
     "bcryptjs": "3.0.3",

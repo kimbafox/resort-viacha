@@ -19,6 +19,7 @@ COPY frontend/server.js ./frontend/
 COPY backend ./backend
 COPY scripts/seed-demo-users.js ./scripts/
 COPY scripts/seed-demo-data.js ./scripts/
+COPY scripts/seed-demo-panel.js ./scripts/
 COPY --from=build /app/frontend/dist ./frontend/dist
 USER node
 EXPOSE 3000

@@ -7,6 +7,10 @@ export function LuxuryHome(){
   const [guests,setGuests]=useState('2');
   return <>
     <section className="lux-hero">
+      <svg className="lux-ridge" viewBox="0 0 1200 135" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 135 145 38l94 65 116-89 127 103 145-85 133 94 109-66 132 75" />
+        <path d="m88 77 57-39 39 27 19 24 36 14m75-58 41-31 34 27 24 34m174-12 40-31 35 25 26 25" />
+      </svg>
       <div className="wrap lux-hero-grid">
         <div className="lux-intro">
           <span className="lux-eyebrow"><span className="lux-stars">★★★★★</span> · CONCEPTO DE RESORT DE LUJO</span>

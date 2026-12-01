@@ -11,6 +11,7 @@ import { postgresTokenSecret } from '../backend/shared/postgres-secret.js';
 import { today, dateText } from '../backend/reservations/domain/rooms.js';
 import { seedDemoUsers } from '../scripts/seed-demo-users.js';
 import { seedDemoData } from '../scripts/seed-demo-data.js';
+import { seedDemoPanel } from '../scripts/seed-demo-panel.js';
 
 const serverUrl = process.env.PG_TEST_DATABASE_URL;
 
@@ -205,6 +206,45 @@ test('sincroniza PostgreSQL sin perder datos y rechaza incompatibilidades', { sk
       assert.equal((await seedPool.query("SELECT count(*)::int AS count FROM resort_booking.reservations WHERE request_key LIKE 'demo-reserva-%' AND check_out >= $1", [today()])).rows[0].count, 0);
       assert.deepEqual(await seedDemoData(seedPool), { created: 0, existing: 5 });
       assert.deepEqual(await counts(), after);
+
+      const availability = await call(second, '/api/booking/availability/estandar');
+      await seedPool.query("INSERT INTO public.catalog(kind,code,name) VALUES('demo','panel-demo-03','existente')");
+      await assert.rejects(seedDemoPanel(seedPool), error => error.code === '23505');
+      assert.equal((await seedPool.query("SELECT count(*)::int AS count FROM public.users WHERE email LIKE 'panel-demo-%@example.invalid'")).rows[0].count, 0);
+      await seedPool.query("DELETE FROM public.catalog WHERE kind='demo' AND code='panel-demo-03'");
+      assert.deepEqual(await seedDemoPanel(seedPool), { created: 6, existing: 0 });
+      const panelCounts = await counts();
+      for (const table of tables) assert.ok(panelCounts[table] - after[table] >= 6, `${table} debe tener al menos seis registros DEMO nuevos`);
+      assert.deepEqual((await seedPool.query('SELECT * FROM resort_booking.pms_payment_settings')).rows, settings);
+      assert.deepEqual((await seedPool.query('SELECT name,md5(value) AS fingerprint FROM resort_private.app_secrets')).rows, secrets);
+      const panelUsers = await seedPool.query("SELECT active FROM public.users WHERE email LIKE 'panel-demo-%@example.invalid'");
+      assert.equal(panelUsers.rowCount, 12);
+      assert.ok(panelUsers.rows.every(user => user.active === false));
+      assert.deepEqual((await call(second, '/api/booking/availability/estandar')).body, availability.body);
+      const panel = (await call(second, '/api/booking/pms/dashboard', { headers: bearer(login.body.token) })).body.data;
+      assert.equal(panel.reservations.filter(row => row.request_key?.startsWith('panel-demo-') && row.status === 'confirmada' && !row.stay_id).length, 12);
+      assert.equal(panel.active.filter(row => panel.rooms.some(room => room.id === row.room_id && room.number.startsWith('DEMO-ESTANCIA-'))).length, 6);
+      assert.equal(panel.proofs.filter(row => row.reference.startsWith('panel-demo-')).length, 6);
+      assert.equal(panel.stayProofs.filter(row => row.reference.startsWith('panel-demo-')).length, 6);
+      assert.equal(panel.tasks.filter(row => row.description.startsWith('Tarea ficticia DEMO')).length, 6);
+      assert.equal(panel.catalog.filter(row => row.name.startsWith('Consumo DEMO') && row.enabled === 1).length, 6);
+      const offers = await call(second, '/api/booking/pms/resort-catalog', { headers: bearer(login.body.token) });
+      assert.equal(offers.body.data.experiences.filter(row => row.id.startsWith('panel-demo-') && !row.enabled).length, 6);
+      const customers = await call(second, '/api/auth/customers', { headers: bearer(login.body.token) });
+      assert.equal(customers.body.customers.filter(row => row.email.startsWith('panel-demo-huesped-')).length, 6);
+      const staff = await call(second, '/api/auth/staff', { headers: bearer(login.body.token) });
+      assert.equal(staff.body.employees.filter(row => row.email.startsWith('panel-demo-personal-')).length, 6);
+      const panelHistory = await call(second, `/api/booking/operations/history?from=${today()}&to=${today()}`, { headers: bearer(login.body.token) });
+      assert.ok(panelHistory.body.rows.filter(row => row.item === 'DEMO').length >= 18);
+      assert.deepEqual(await seedDemoPanel(seedPool), { created: 0, existing: 6 });
+      assert.deepEqual(await counts(), panelCounts);
+      const demoStay = panel.active.find(row => panel.rooms.some(room => room.id === row.room_id && room.number.startsWith('DEMO-ESTANCIA-')));
+      const demoFolio = await call(second, `/api/booking/pms/stays/${demoStay.id}`, { headers: bearer(login.body.token) });
+      assert.equal(demoFolio.body.data.balance, 4500);
+      assert.match(demoFolio.body.data.charges[0].description, /DEMO/);
+      const demoArrival = panel.reservations.find(row => row.request_key === 'panel-demo-01-llegada');
+      const demoRoom = panel.rooms.find(row => row.number === 'DEMO-LLEGADA-01');
+      assert.equal((await send('/pms/check-in', { reservationId: demoArrival.id, roomId: demoRoom.id })).status, 201);
     } finally {
       await seedPool.end();
     }
